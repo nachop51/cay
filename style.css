@@ -1,0 +1,688 @@
+/* Layer-shell surface stays transparent; only .island-root paints. */
+window.island {
+    background: transparent;
+}
+
+* {
+    font-family: "JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrains Mono", monospace;
+}
+
+.island-outer {
+    background: transparent;
+}
+
+/* Square top corners + bottom rounding gives the "hanging tongue"
+   silhouette. The corner radius animates with state — closed pill
+   uses 20px (proportional to its short height), expanded panel uses
+   32px (more pronounced relative to its taller body). Both top
+   corners are square; the inverse-curve ears extend horizontally
+   from them to make the wide-top, narrow-shoulders silhouette.
+   No border at all — keeps the ears (which can't easily share a
+   border with the panel) visually consistent with the panel itself. */
+.island-root {
+    background: rgba(8, 8, 12, 0.97);
+    color: #e6e6f0;
+    border-radius: 0 0 8px 8px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+    transform-origin: top center;
+    transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+                box-shadow 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+                border-radius 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes island-open {
+    0%   { transform: scale(1.00); }
+    50%  { transform: scale(1.05); }
+    100% { transform: scale(1.00); }
+}
+@keyframes island-close {
+    0%   { transform: scale(1.00); }
+    50%  { transform: scale(0.96); }
+    100% { transform: scale(1.00); }
+}
+.island-root.expanded {
+    border-radius: 0 0 40px 40px;
+    animation: island-open 360ms ease-out;
+}
+.island-root.collapsing {
+    animation: island-close 480ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes island-hover-in {
+    0%   { transform: scale(1.00); }
+    55%  { transform: scale(1.16); }
+    100% { transform: scale(1.12); }
+}
+@keyframes island-hover-out {
+    0%   { transform: scale(1.12); }
+    100% { transform: scale(1.00); }
+}
+
+/* Hover only fires while idle (the controller drops the class on
+   expand). The bump keyframe overshoots then settles for a spring
+   feel; box-shadow stays subtle and sharp (tight blur, low spread). */
+.island-root.hovered {
+    animation: island-hover-in 280ms ease-out forwards;
+    box-shadow: 0 6px 10px rgba(0, 0, 0, 0.42);
+    transition: box-shadow 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
+                border-radius 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.island-root.hover-out {
+    animation: island-hover-out 220ms cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+    transition: box-shadow 200ms cubic-bezier(0.2, 0.8, 0.2, 1),
+                border-radius 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* ── Notch ears (top-corner inverse curves) ──────────── */
+/* The trick: a radial-gradient centred on the OUTER-FAR corner of
+   the ear (bottom-left for the left ear, bottom-right for the
+   right). Inside the gradient's 14px radius the colour is
+   transparent (the screen shows through), beyond it the colour is
+   the panel's. The boundary — a quarter-circle of radius 14 — bows
+   *toward* the panel, producing a concave shoulder when viewed
+   from outside. The previous border-radius approach gave the
+   correct silhouette but inverted (convex from outside) because
+   border-radius cuts a corner with its center *inside* the box;
+   we need the centre *outside-far* instead. */
+.cay-ear {
+    background: transparent;
+    opacity: 0;
+    transition: opacity 220ms ease-out;
+}
+.cay-ear.expanded {
+    opacity: 1;
+    transition-delay: 220ms;
+}
+.ear-left {
+    background-image: radial-gradient(
+        circle farthest-corner at 0% 100%,
+        transparent 14px,
+        rgba(8, 8, 12, 0.97) 14px
+    );
+}
+.ear-right {
+    background-image: radial-gradient(
+        circle farthest-corner at 100% 100%,
+        transparent 14px,
+        rgba(8, 8, 12, 0.97) 14px
+    );
+}
+
+/* ── Pill (idle state) ───────────────────────────────── */
+.island-pill {
+    min-width: 60px;
+    min-height: 14px;
+}
+
+/* Closed-pill carousel container: always visible while collapsed, fades
+   out when the panel expands so the panel content can take over. The
+   carousel holds the player + clock + stats slides; .has-media still
+   toggles internal player-slide state (visualizer animation) but no
+   longer gates the pill's overall visibility. */
+.pill-content {
+    opacity: 1;
+    transition: opacity 280ms cubic-bezier(0.2, 0.9, 0.2, 1);
+    transition-delay: 70ms;
+}
+.pill-content.expanded {
+    opacity: 0;
+    transition-delay: 0ms;
+}
+
+/* Directional "from the edges" motion on the closed-pill children:
+   when the panel is open they sit pushed to its left/right outer
+   edges (≈(PANEL_W − PILL_W)/2 = (530 − 231)/2 ≈ 150 horizontally)
+   AND down into the panel's vertical center (≈(PANEL_H − PILL_H)/2
+   = (138 − 36)/2 = 51 vertically), so they fly back diagonally from
+   the corners where the big mpris card and launcher sat rather than
+   purely horizontally. Stronger blur and longer filter transition
+   so the unblur reads as "coming into focus" through the whole
+   morph rather than snapping clear.
+   The viz side targets `.pill-viz-button` (its GtkBox wrapper) rather
+   than `.pill-viz` (the DrawingArea) — GTK4 doesn't reliably animate
+   `transform`/`filter` on a DrawingArea that's being redrawn every
+   frame by the visualizer's tick callback, so the wrapper Box carries
+   the motion and the bars come along for the ride inside it. */
+.pill-art,
+.pill-viz-button {
+    /* Default transition — applies when transitioning FROM .expanded
+       to base, i.e., the open→close animation. */
+    transition: transform 480ms cubic-bezier(0.2, 0.8, 0.2, 1),
+                filter 560ms cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+.pill-content.expanded .pill-art,
+.pill-content.expanded .pill-viz-button {
+    /* Transition INTO .expanded (close→open). Faster so the small
+       widgets clear the way promptly as the panel content reveals. */
+    transition: transform 280ms cubic-bezier(0.4, 0.0, 0.8, 0.8),
+                filter 260ms cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+.pill-content.expanded .pill-art {
+    transform: translateX(-150px) translateY(50px);
+    filter: blur(40px);
+}
+.pill-content.expanded .pill-viz-button {
+    transform: translateX(150px) translateY(50px);
+    filter: blur(40px);
+}
+.pill-art {
+    /* Concentric with the pill's 8px bottom-left corner: outer radius
+       8 minus 5px padding = 3px inner radius. Pill radius < PILL_H/2
+       (8 < 18), so the cover stays a visibly rounded square rather
+       than collapsing to a circle. */
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.08);
+    -gtk-icon-style: symbolic;
+    color: rgba(255, 255, 255, 0.55);
+    min-width: 26px;
+    min-height: 26px;
+}
+/* Press feedback for the tiny pill cover. Skipped while the panel is
+   expanded — the expand/collapse animation already owns transform on
+   .pill-art and we don't want the press to fight it. */
+.pill-content:not(.expanded) .pill-art.pressed {
+    transform: scale(0.84);
+    transition: transform 90ms ease-out;
+}
+.pill-art-fallback {
+    color: rgba(230, 230, 240, 0.55);
+}
+.pill-viz {
+    /* DrawingArea paints its own content; the opacity transition is
+       used by the hover-swap below so the bars cleanly fade out
+       when the play/pause icon appears. */
+    opacity: 1;
+    transition: opacity 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Hover-swap on the visualizer slot. The slot is an interactive Box
+   that adds .hovered on pointer-enter (via EventControllerMotion);
+   bars fade out and the play/pause icon fades in, so the user can
+   toggle playback in-place without expanding the panel. */
+.pill-viz-button {
+    /* No background of its own — the icon and bars provide the visual. */
+}
+/* Cross-fading play/pause icons. Both icons are stacked in the viz
+   slot; .playing on the parent picks which one is active. The off-
+   state icon sits rotated and shrunk, the on-state icon sits at
+   identity. State changes rotate both icons in the same direction
+   (clockwise on paused→playing, counter-clockwise on playing→paused)
+   so the swap reads as a unified spin rather than two unrelated
+   fades. Visibility is gated by :hover on the parent so the icons
+   only ever appear when the user actually wants to interact. */
+.pill-viz-icon {
+    color: rgba(255, 255, 255, 0.92);
+    -gtk-icon-size: 14px;
+    opacity: 0;
+    transform-origin: center center;
+    transition: opacity 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+                transform 360ms cubic-bezier(0.34, 1.5, 0.64, 1);
+}
+/* Resting (off-screen) poses: each icon sits 90° rotated in the
+   opposite direction so a state change swings them through 0° on the
+   way past each other. */
+.pill-viz-icon-pause {
+    transform: scale(0.4) rotate(-90deg);
+}
+.pill-viz-icon-play {
+    transform: scale(0.4) rotate(90deg);
+}
+/* Bars fade out on hover so the icon underneath isn't competing
+   visually. */
+.pill-viz-button:hover .pill-viz {
+    opacity: 0;
+}
+/* Paused (no .playing) + hover: play icon is the active one. */
+.pill-viz-button:hover .pill-viz-icon-play {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+}
+/* Playing + hover: pause icon is active, play icon stays parked. The
+   second rule has higher specificity than :hover-only above, so it
+   wins when both apply. */
+.pill-viz-button.playing:hover .pill-viz-icon-pause {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+}
+.pill-viz-button.playing:hover .pill-viz-icon-play {
+    opacity: 0;
+    transform: scale(0.4) rotate(90deg);
+}
+
+/* Track info middle column: stacked title + position/duration. The
+   labels themselves carry the typography; the column just centers
+   them vertically inside the pill height. */
+.pill-track-info {
+    /* Rises up from below with a blur on close, mirroring the
+       directional motion of .pill-art / .pill-viz but on the vertical
+       axis — the title looks like it's settling back into the pill
+       from the panel's bottom edge as the notch collapses.
+       Default transition applies during open→close (removal of
+       .expanded). */
+    transition: transform 480ms cubic-bezier(0.2, 0.8, 0.2, 1),
+                filter 560ms cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+.pill-content.expanded .pill-track-info {
+    /* Resting pose while the panel is open: pushed down past the
+       pill's bottom edge and softened with a heavy blur. The faster
+       transition here covers close→open so the text clears the panel
+       content quickly. */
+    transition: transform 280ms cubic-bezier(0.4, 0.0, 0.8, 0.8),
+                filter 260ms cubic-bezier(0.3, 0.8, 0.3, 1);
+    transform: translateY(50px);
+    filter: blur(40px);
+}
+.pill-track-title {
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+.pill-track-duration {
+    color: rgba(230, 230, 240, 0.55);
+    font-size: 9px;
+    font-weight: 500;
+    margin-top: 1px;
+    /* Tabular figures keep the "0:42 / 3:24" string from re-shuffling
+       width on every tick — without this, proportional digits would
+       cause subtle horizontal jitter as the seconds count up. */
+    font-variant-numeric: tabular-nums;
+}
+
+/* ── Panel (expanded state) ──────────────────────────── */
+/* Two-phase opening:
+     1. The shape grows (handled in Rust, ~320ms ease-out cubic).
+     2. After the shape settles, content reveals — every element fades
+        in, scales up *together* from a slightly minimised state, and
+        deblurs from a soft 12px gaussian. The blur sells the "coming
+        into focus" sensation, making the reveal feel deliberate.
+   The transition-delay only lives on the .shown rules; on close the
+   elements fade out, shrink, and re-blur with no delay so nothing
+   lingers inside the collapsing pill. */
+.island-panel {
+    /* Explicit per-side properties — GTK4's `padding` shorthand
+       sometimes resolves the bottom value differently than CSS spec
+       suggests, so locking each side independently guarantees the
+       gap is identical on all four edges. Combined with the 40px
+       outer bottom radius (when expanded), this gives an inner
+       radius of 26px (40 − 14) for the album cover, putting cover
+       and panel corners on the same imaginary curve. */
+    padding-top: 14px;
+    padding-right: 14px;
+    padding-bottom: 14px;
+    padding-left: 14px;
+}
+.island-panel .mpris-section,
+.island-panel .launcher {
+    opacity: 0;
+    filter: blur(48px);
+    transform-origin: center center;
+    transition: opacity 200ms cubic-bezier(0.2, 0.9, 0.2, 1),
+                transform 340ms cubic-bezier(0.2, 0.9, 0.4, 1),
+                filter 380ms cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+.island-panel .mpris-section {
+    transform: translateX(90px) translateY(-20px) scale(0.4);
+}
+.island-panel .launcher {
+    transform: translateX(-90px) translateY(-20px) scale(0.4);
+}
+.island-panel.shown .mpris-section,
+.island-panel.shown .launcher {
+    opacity: 1;
+    transform: translateX(0) translateY(0) scale(1);
+    filter: blur(0);
+    transition-delay: 85ms, 120ms, 85ms;
+}
+
+/* ── MPRIS section ───────────────────────────────────── */
+.mpris-section {
+    padding: 0;
+}
+.mpris-row {
+    padding: 0;
+}
+.mpris-art {
+    /* 26px = 40px outer bottom radius − 14px panel padding.
+       Concentric with the panel's bottom-left corner. */
+    border-radius: 26px;
+    background: rgba(255, 255, 255, 0.05);
+    -gtk-icon-style: symbolic;
+    color: rgba(255, 255, 255, 0.45);
+    min-width: 105px;
+    min-height: 105px;
+    /* Spring back to rest when the .pressed class is removed; the
+       overshoot in the curve gives the click a subtle bounce so the
+       cover reads as a real pressable surface. */
+    transition: transform 320ms cubic-bezier(0.34, 1.5, 0.64, 1);
+}
+.mpris-art.pressed {
+    transform: scale(0.93);
+    transition: transform 90ms ease-out;
+}
+.mpris-title {
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+}
+.mpris-artist {
+    color: #f0f0f5;
+    font-size: 11px;
+    font-weight: 600;
+}
+.mpris-album {
+    color: rgba(230, 230, 240, 0.55);
+    font-size: 10px;
+    font-weight: 500;
+    margin-top: 1px;
+}
+.mpris-controls {
+    margin-top: 6px;
+}
+.mpris-btn {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    outline: none;
+    padding: 3px;
+    margin: 0;
+    min-width: 22px;
+    min-height: 22px;
+    border-radius: 999px;
+    color: rgba(230, 230, 240, 0.85);
+    -gtk-icon-size: 13px;
+    /* Match .launcher-btn's spring on release so the whole shell speaks
+       the same motion language. Press handler below shortens the curve
+       so the squeeze feels snappy and the bounce-back feels organic. */
+    transition: background 180ms ease,
+                color 180ms ease,
+                transform 260ms cubic-bezier(0.34, 1.6, 0.64, 1);
+}
+.mpris-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+.mpris-btn:disabled {
+    color: rgba(230, 230, 240, 0.22);
+}
+.mpris-btn:active {
+    transform: scale(0.84);
+    transition: transform 80ms ease-out,
+                background 80ms ease-out;
+}
+/* One-shot icon slide for prev/next. The icon shoots off in the click
+   direction, jumps invisibly to the opposite side at the midpoint, and
+   slides back to center — so a fresh icon appears to arrive from the
+   "incoming" side, the same way carousel transitions read. The button
+   itself still squeezes via :active above; this animation runs on the
+   inner image node so the two compose cleanly. Two equivalent classes
+   (.bump-a / .bump-b) let Rust force a restart on rapid clicks by
+   swapping between them — re-applying the same class wouldn't replay
+   the keyframes. */
+@keyframes mpris-bump-right {
+    0%   { transform: translateX(0);     opacity: 1; }
+    45%  { transform: translateX(14px);  opacity: 0; }
+    55%  { transform: translateX(-14px); opacity: 0; }
+    100% { transform: translateX(0);     opacity: 1; }
+}
+@keyframes mpris-bump-left {
+    0%   { transform: translateX(0);     opacity: 1; }
+    45%  { transform: translateX(-14px); opacity: 0; }
+    55%  { transform: translateX(14px);  opacity: 0; }
+    100% { transform: translateX(0);     opacity: 1; }
+}
+.mpris-btn-next.bump-a image,
+.mpris-btn-next.bump-b image {
+    animation: mpris-bump-right 400ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.mpris-btn-prev.bump-a image,
+.mpris-btn-prev.bump-b image {
+    animation: mpris-bump-left 400ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.mpris-btn-primary {
+    min-width: 28px;
+    min-height: 28px;
+    color: #ffffff;
+}
+.mpris-btn-primary:hover {
+    background: rgba(255, 255, 255, 0.14);
+}
+.mpris-btn-primary:active {
+    transform: scale(0.88);
+}
+/* Play ↔ pause crossfade. Both icons live in the same Overlay; the
+   .is-playing class on the button picks which is visible. The shrink +
+   counter-rotate during the transition makes the swap feel like a
+   single morph rather than a hard icon replace. Mirrors the launcher
+   mute/unmute toggle so the whole shell shares one motion language. */
+.mpris-pp-icon {
+    -gtk-icon-size: 16px;
+    transition: opacity 220ms cubic-bezier(0.3, 0.8, 0.3, 1),
+                transform 320ms cubic-bezier(0.34, 1.5, 0.64, 1);
+    transform-origin: center center;
+}
+.mpris-pp-icon-pause {
+    opacity: 0;
+    transform: scale(0.4) rotate(-30deg);
+}
+.mpris-btn-primary.is-playing .mpris-pp-icon-play {
+    opacity: 0;
+    transform: scale(0.4) rotate(30deg);
+}
+.mpris-btn-primary.is-playing .mpris-pp-icon-pause {
+    opacity: 1;
+    transform: scale(1) rotate(0);
+}
+/* Player-switch button: less visually loud than transport controls,
+   sits to the right with a small gap so it reads as a separate action. */
+.mpris-btn-cycle {
+    margin-left: 8px;
+    color: rgba(230, 230, 240, 0.45);
+    -gtk-icon-size: 11px;
+    min-width: 18px;
+    min-height: 18px;
+}
+.mpris-btn-cycle:hover {
+    color: rgba(230, 230, 240, 0.95);
+}
+.mpris-btn-cycle:active {
+    transform: scale(0.8);
+}
+/* One-shot full rotation triggered from Rust when the active player
+   actually changes. Stops 1° shy of a full turn — GSK's normalize_angle
+   asserts `angle < 360.0` strictly, so rotate(360deg) (or an overshoot
+   curve pushing past it) aborts the process. 359° is visually identical
+   to a finished spin; ease-out (no overshoot) keeps interpolated values
+   safely under the bound. After the class is removed the icon snaps
+   back to 0°, which is indistinguishable from where 359° left it. */
+@keyframes mpris-cycle-spin {
+    0%   { transform: rotate(0deg); }
+    100% { transform: rotate(359deg); }
+}
+.mpris-btn-cycle.spinning {
+    animation: mpris-cycle-spin 460ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* ── Launcher grid ───────────────────────────────────── */
+.launcher {
+    min-width: 180px;
+}
+.launcher-grid {
+    /* GTK Grid manages the spacing; this is just a hook for hover/active
+       to ripple within without affecting adjacent buttons. */
+}
+.launcher-btn {
+    /* Transparent dark base + flat layout so the icons read as the
+       primary signal. The spring-back on :active and the lift on hover
+       echo the hover bump on the closed pill — same visual language. */
+    background: rgba(255, 255, 255, 0.05);
+    border: none;
+    box-shadow: none;
+    outline: none;
+    padding: 0;
+    margin: 0;
+    min-width: 30px;
+    min-height: 30px;
+    border-radius: 9px;
+    color: rgba(230, 230, 240, 0.78);
+    transition: background 180ms ease,
+                color 180ms ease,
+                box-shadow 180ms ease,
+                transform 220ms cubic-bezier(0.34, 1.6, 0.64, 1);
+}
+.launcher-btn:hover {
+    background: rgba(255, 255, 255, 0.13);
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.30);
+}
+.launcher-btn:active {
+    transform: scale(0.88);
+    transition: transform 80ms ease-out,
+                background 80ms ease-out;
+}
+/* "active" state means the check passed — app is open or device is muted.
+   Soft glow + accent tint signals it without competing with the icon. */
+.launcher-btn.active {
+    background: rgba(74, 144, 226, 0.28);
+    color: #ffffff;
+    box-shadow: inset 0 0 0 1px rgba(120, 180, 255, 0.35);
+}
+.launcher-btn.active:hover {
+    background: rgba(74, 144, 226, 0.38);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.30),
+                inset 0 0 0 1px rgba(120, 180, 255, 0.45);
+}
+.launcher-btn image {
+    -gtk-icon-size: 16px;
+}
+/* ── Icon crossfade ─────────────────────────────────────
+   Two icons share the same overlay slot. The base (inactive) shows
+   first; when .active is added to the parent button, the base fades
+   down and shrinks while the active icon fades up and grows back to
+   full size. Result: a clean speaker → muted-speaker morph that feels
+   like the icon itself transformed, not like one icon was swapped
+   for another. */
+.launcher-icon {
+    transition: opacity 260ms cubic-bezier(0.3, 0.8, 0.3, 1),
+                transform 320ms cubic-bezier(0.34, 1.5, 0.64, 1);
+    transform-origin: center center;
+}
+.launcher-icon-active {
+    opacity: 0;
+    transform: scale(0.4) rotate(-30deg);
+}
+.launcher-btn.active .launcher-icon-base {
+    opacity: 0;
+    transform: scale(0.4) rotate(30deg);
+}
+.launcher-btn.active .launcher-icon-active {
+    opacity: 1;
+    transform: scale(1) rotate(0);
+}
+
+/* ── Pill carousel: Clock + Stats slides ──────────────── */
+
+/* The Stack hosts the slides; opacity is driven by
+   gtk4::StackTransitionType::Crossfade in code. Slide + blur are
+   layered on top here via the .pill-slide-* classes the carousel
+   toggles in `animate_to()`. */
+.pill-carousel {
+    background: transparent;
+}
+
+/* All three slides share the same transition spec so swiping/scrolling
+   gets a consistent slide+blur feel layered on top of the Stack's
+   opacity crossfade. Curve is "fast-out, slow-in" — the motion eases
+   into its direction quickly, then settles gently at the destination. */
+.pill-player-slide,
+.pill-clock-slide,
+.pill-stats-slide {
+    transition: transform 380ms cubic-bezier(0.4, 0, 0.2, 1),
+                filter 380ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Outgoing widget: animate from identity to its off-position. The
+   slide travels ~110px (about half the pill width) so the motion is
+   visible but the trailing edge doesn't fly entirely off-screen. */
+.pill-slide-exit-left {
+    transform: translateX(-110px);
+    filter: blur(8px);
+}
+.pill-slide-exit-right {
+    transform: translateX(110px);
+    filter: blur(8px);
+}
+
+/* Incoming widget: snap to its off-position INSTANTLY (transition:
+   none disables the easing on application), so when the carousel
+   removes the class on the next idle frame, the default transition
+   spec above animates it back to identity. Without `transition:none`
+   the widget would animate INTO the off-position first, producing a
+   visible bounce-out. */
+.pill-slide-enter-left {
+    transform: translateX(-110px);
+    filter: blur(8px);
+    transition: none;
+}
+.pill-slide-enter-right {
+    transform: translateX(110px);
+    filter: blur(8px);
+    transition: none;
+}
+
+/* Clock slide: heavy wide time on top with an accent-colored colon
+   (Pango markup, see pill_widgets.rs), tracking-spaced date below.
+   Tabular nums keep the minute roll from jittering the width. */
+.pill-clock-slide {
+    padding: 0 14px;
+}
+.pill-clock-time {
+    color: #ffffff;
+    font-size: 17px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    font-variant-numeric: tabular-nums;
+    /* Tiny negative top-margin tightens the gap between the time
+       baseline and the date subline. */
+    margin-bottom: -2px;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.40);
+}
+.pill-clock-date {
+    color: rgba(220, 220, 235, 0.62);
+    font-size: 7px;
+    font-weight: 700;
+    letter-spacing: 0.28em;
+    /* Compensate for the right-trailing letter-spacing so the date
+       reads visually centered under the time. */
+    padding-left: 0.28em;
+}
+
+/* Stats slide: three donut rings (CPU / RAM / GPU) each with the
+   live percentage centered inside and a tracking-spaced label below.
+   The ring itself is painted by cairo in the DrawingArea; these rules
+   style the surrounding text. */
+.pill-stats-slide {
+    padding: 0 4px;
+}
+.pill-stats-col {
+    min-width: 38px;
+    margin: 0 1px;
+}
+.pill-stats-ring-wrap {
+    min-width: 24px;
+    min-height: 24px;
+}
+.pill-stats-value {
+    color: #ffffff;
+    font-size: 8px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+.pill-stats-label {
+    color: rgba(220, 220, 235, 0.55);
+    font-size: 6.5px;
+    font-weight: 700;
+    letter-spacing: 0.24em;
+    /* Same trailing-letter-spacing trick as the date label. */
+    padding-left: 0.24em;
+    margin-top: -1px;
+}
